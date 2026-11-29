@@ -173,12 +173,22 @@ func (s *Store) GetTemplate(ctx context.Context, id string) (*model.Template, er
 
 // ListTemplates returns templates for a project (or all if projectID == "").
 func (s *Store) ListTemplates(ctx context.Context, projectID string) ([]*model.Template, error) {
-	q := templateSelect + ` ORDER BY created_at`
+	return s.listTemplates(ctx, projectID, "created_at, id")
+}
+
+// ListOrderedTemplates returns templates in the shared display order.
+func (s *Store) ListOrderedTemplates(ctx context.Context, projectID string) ([]*model.Template, error) {
+	return s.listTemplates(ctx, projectID, "sort_position NULLS LAST, created_at, id")
+}
+
+func (s *Store) listTemplates(ctx context.Context, projectID, order string) ([]*model.Template, error) {
+	q := templateSelect
 	args := []any{}
 	if projectID != "" {
-		q = templateSelect + ` WHERE project_id=$1 ORDER BY created_at`
+		q += ` WHERE project_id=$1`
 		args = append(args, projectID)
 	}
+	q += " ORDER BY " + order
 	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -193,6 +203,58 @@ func (s *Store) ListTemplates(ctx context.Context, projectID string) ([]*model.T
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// ReorderTemplates replaces the slots occupied by ids, leaving every other
+// template in its current slot, including templates outside the active project.
+func (s *Store) ReorderTemplates(ctx context.Context, ids []string, projects map[string]string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Serialize rank changes and guard against template creation or deletion
+	// while calculating the slots.
+	if _, err := tx.Exec(ctx, `LOCK TABLE templates IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, project_id FROM templates ORDER BY sort_position NULLS LAST, created_at, id`)
+	if err != nil {
+		return err
+	}
+	var ordered []string
+	index := 0
+	for rows.Next() {
+		var id, projectID string
+		if err := rows.Scan(&id, &projectID); err != nil {
+			rows.Close()
+			return err
+		}
+		if expected, selected := projects[id]; selected {
+			if expected != projectID {
+				rows.Close()
+				return ErrNotFound
+			}
+			id = ids[index]
+			index++
+		}
+		ordered = append(ordered, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if index != len(ids) {
+		return ErrNotFound
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE templates AS t SET sort_position = ranked.position
+		FROM unnest($1::text[]) WITH ORDINALITY AS ranked(id, position)
+		WHERE t.id = ranked.id AND t.sort_position IS DISTINCT FROM ranked.position`, ordered)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // DeleteTemplate removes a template.

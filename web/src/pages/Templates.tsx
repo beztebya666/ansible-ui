@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, ListChecks, Package, Pencil, Play, Plus, Rocket, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardList, GripVertical, ListChecks, Package, Pencil, Play, Plus, Rocket, Search, Trash2, X } from "lucide-react";
 import { Page, PageHeader } from "../components/PageHeader";
 import { Checkbox, EmptyState, ErrorText, Field, Modal, Segmented, Spinner, Toggle } from "../components/ui";
 import { useConfirm, usePrompt } from "../components/feedback";
@@ -10,13 +10,30 @@ import { api, type AppId, type LaunchRequest, type SurveyVar, type Template } fr
 import { APP_LIST, AppBadge, appMeta, appText, actionsFor, defaultActionFor } from "../lib/apps";
 import { extraVarsToText, parseExtraVars } from "../lib/extravars";
 import { usePrefs } from "../lib/prefs";
+import { useProject } from "../lib/project";
+
+const templateSortOptions = [
+  { value: "manual", label: "tpl.sortManual" },
+  { value: "oldest", label: "tpl.sortOldest" },
+  { value: "newest", label: "tpl.sortNewest" },
+  { value: "name-asc", label: "tpl.sortNameAsc" },
+  { value: "name-desc", label: "tpl.sortNameDesc" },
+] as const;
 
 export function Templates() {
-  const { t } = usePrefs();
+  const { lang, t } = usePrefs();
   const confirm = useConfirm();
   const prompt = usePrompt();
   const qc = useQueryClient();
-  const templates = useQuery({ queryKey: ["templates"], queryFn: () => api.listTemplates() });
+  const { currentId } = useProject();
+  const templates = useQuery({
+    queryKey: ["templates", "ordered", currentId],
+    queryFn: api.listOrderedTemplates,
+  });
+  const reorder = useMutation({
+    mutationFn: api.reorderTemplates,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["templates"] }),
+  });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.listProjects });
   const views = useQuery({ queryKey: ["views"], queryFn: api.listViews });
   const [editing, setEditing] = useState<Template | null>(null);
@@ -25,6 +42,9 @@ export function Templates() {
   const [appFilter, setAppFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [draggingId, setDraggingId] = useState("");
+  const [dropTargetId, setDropTargetId] = useState("");
+  const [sort, setSort] = useState("manual");
 
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "project";
 
@@ -37,6 +57,32 @@ export function Templates() {
     }
     return true;
   });
+
+  if (sort === "name-asc" || sort === "name-desc") {
+    const { compare } = new Intl.Collator(lang, { numeric: true, sensitivity: "base" });
+    const direction = sort === "name-asc" ? 1 : -1;
+    filtered.sort((a, b) => direction * compare(a.name, b.name));
+  } else if (sort === "oldest" || sort === "newest") {
+    const direction = sort === "oldest" ? 1 : -1;
+    filtered.sort((a, b) => direction * (Date.parse(a.createdAt) - Date.parse(b.createdAt)));
+  }
+
+  const moveTemplate = (id: string, targetId: string) => {
+    if (reorder.isPending) return;
+    const visibleIds = filtered.map((template) => template.id);
+    const from = visibleIds.indexOf(id);
+    const to = visibleIds.indexOf(targetId);
+    if (from < 0 || to < 0 || from === to) return;
+
+    visibleIds.splice(from, 1);
+    visibleIds.splice(to, 0, id);
+    reorder.mutate(visibleIds.slice(Math.min(from, to), Math.max(from, to) + 1));
+  };
+
+  const endDrag = () => {
+    setDraggingId("");
+    setDropTargetId("");
+  };
 
   const applyView = (v?: { id: string; app: string; search: string }) => {
     setActiveView(v?.id ?? "");
@@ -110,6 +156,12 @@ export function Templates() {
               { label: t("tpl.typeDeploy"), value: "deploy" },
             ]}
           />
+          <Select
+            className="w-48"
+            value={sort}
+            onChange={setSort}
+            options={templateSortOptions.map(({ label, value }) => ({ label: t(label), value }))}
+          />
           {(appFilter || search) && (
             <button className="btn-ghost text-xs" onClick={saveView}>
               <Plus size={13} /> {t("tpl.saveView")}
@@ -118,15 +170,82 @@ export function Templates() {
           <span className="ml-auto text-xs text-ink-faint">{filtered.length} {t("tpl.count")}</span>
         </div>
 
+        {reorder.error && <div className="mb-4" role="alert"><ErrorText>{reorder.error.message}</ErrorText></div>}
         {templates.isLoading ? (
           <div className="flex justify-center py-20 text-ink-faint">
             <Spinner />
           </div>
         ) : filtered.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((t) => (
-              <TemplateCard key={t.id} template={t} projectName={projectName(t.projectId)} onEdit={() => setEditing(t)} />
-            ))}
+            {filtered.map((template, index) => {
+              const previous = filtered[index - 1];
+              const next = filtered[index + 1];
+              return (
+                <div
+                  key={template.id}
+                  className={`grid min-w-0 grid-cols-1 rounded-xl ${dropTargetId === template.id ? "ring-2 ring-accent" : ""}`}
+                  onDragOver={(event) => {
+                    if (!draggingId || sort !== "manual") return;
+                    if (draggingId === template.id) {
+                      setDropTargetId("");
+                      return;
+                    }
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropTargetId(template.id);
+                  }}
+                  onDrop={(event) => {
+                    if (!draggingId || sort !== "manual") return;
+                    event.preventDefault();
+                    moveTemplate(draggingId, template.id);
+                    endDrag();
+                  }}
+                >
+                  <TemplateCard
+                    template={template}
+                    projectName={projectName(template.projectId)}
+                    onEdit={() => setEditing(template)}
+                    reorderControls={sort === "manual" && filtered.length > 1 && (
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <span
+                          draggable={!reorder.isPending}
+                          title={t("tpl.dragToReorder")}
+                          className="hidden cursor-grab p-1 text-ink-dim active:cursor-grabbing sm:block"
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move";
+                            event.dataTransfer.setData("text/plain", template.id);
+                            setDraggingId(template.id);
+                          }}
+                          onDragEnd={endDrag}
+                        >
+                          <GripVertical size={14} aria-hidden="true" />
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-ghost p-1"
+                          title={t("tpl.moveEarlier")}
+                          aria-label={`${t("tpl.moveEarlier")}: ${template.name}`}
+                          disabled={!previous || reorder.isPending}
+                          onClick={() => moveTemplate(template.id, previous.id)}
+                        >
+                          <ChevronUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost p-1"
+                          title={t("tpl.moveLater")}
+                          aria-label={`${t("tpl.moveLater")}: ${template.name}`}
+                          disabled={!next || reorder.isPending}
+                          onClick={() => moveTemplate(template.id, next.id)}
+                        >
+                          <ChevronDown size={14} />
+                        </button>
+                      </div>
+                    )}
+                  />
+                </div>
+              );
+            })}
           </div>
         ) : (
           <EmptyState
@@ -182,10 +301,12 @@ function TemplateCard({
   template,
   projectName,
   onEdit,
+  reorderControls,
 }: {
   template: Template;
   projectName: string;
   onEdit: () => void;
+  reorderControls?: ReactNode;
 }) {
   const { t } = usePrefs();
   const confirm = useConfirm();
@@ -253,15 +374,20 @@ function TemplateCard({
             <Package size={11} /> {template.lastBuildVersion}
           </span>
         )}
-        <span className="chip font-mono">{template.playbook}</span>
-        {template.app === "ansible" && template.tags && <span className="chip">tags: {template.tags}</span>}
+        <span className="chip max-w-full font-mono [overflow-wrap:anywhere]">{template.playbook}</span>
+        {template.app === "ansible" && template.tags && (
+          <span className="chip max-w-full [overflow-wrap:anywhere]">tags: {template.tags}</span>
+        )}
         {template.app === "ansible" && template.check && <span className="chip text-warn">check</span>}
         {template.surveyVars?.length ? <span className="chip text-info">survey · {template.surveyVars.length}</span> : null}
       </div>
 
-      <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
-        <span className="text-xs text-ink-faint">{projectName}</span>
-        <button className="btn-primary px-3 py-1.5" onClick={run} disabled={busy}>
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3">
+        <div className="flex min-w-0 items-center gap-1">
+          {reorderControls}
+          <span className="truncate text-xs text-ink-faint">{projectName}</span>
+        </div>
+        <button className="btn-primary shrink-0 px-3 py-1.5" onClick={run} disabled={busy}>
           {busy ? <Spinner /> : <Play size={14} />} {t("common.run")}
         </button>
       </div>

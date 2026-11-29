@@ -488,6 +488,7 @@ CREATE TABLE IF NOT EXISTS email_otps (
   expires_at timestamptz NOT NULL
 );
 ALTER TABLE templates ADD COLUMN IF NOT EXISTS artifact_paths jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS sort_position bigint;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS artifact_paths jsonb NOT NULL DEFAULT '[]';
 -- HA: the AES-encrypted launch envelope (exec spec + repo-sync spec) lets the
 -- leader dispatch a queued/awaiting run on any replica, surviving restarts.

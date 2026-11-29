@@ -30,6 +30,7 @@ export interface DemoDB {
   credentials: Credential[];
   inventories: Inventory[];
   templates: Template[];
+  templateOrder?: string[];
   runs: Run[];
   schedules: Schedule[];
   integrations: Integration[];

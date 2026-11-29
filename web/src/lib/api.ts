@@ -994,6 +994,8 @@ export const api = {
 
   listTemplates: (projectId?: string) =>
     http<Template[]>("GET", `/api/templates${projectId ? `?projectId=${projectId}` : ""}`),
+  listOrderedTemplates: () => http<Template[]>("GET", "/api/templates?order=manual"),
+  reorderTemplates: (ids: string[]) => http<void>("PUT", "/api/templates/order", { ids }),
   listAllTemplates: () => http<Template[]>("GET", "/api/templates/all"),
   getTemplate: (id: string) => http<Template>("GET", `/api/templates/${id}`),
   createTemplate: (b: Partial<Template>) => http<Template>("POST", "/api/templates", b),
