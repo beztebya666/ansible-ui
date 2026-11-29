@@ -174,10 +174,33 @@ on("GET", "/api/hosts/:host", (c) => db().hosts.find((h) => h.host === c.params.
 on("DELETE", "/api/hosts/:host", (c) => { const i = db().hosts.findIndex((h) => h.host === c.params.host); if (i >= 0) db().hosts.splice(i, 1); saveDB(); return NO_CONTENT; });
 
 // templates
-on("GET", "/api/templates", (c) => { const pid = c.query.get("projectId"); return pid ? db().templates.filter((t) => t.projectId === pid) : db().templates; });
+function orderedDemoTemplates() {
+  const ranks = new Map(db().templateOrder?.map((id, index) => [id, index]));
+  return [...db().templates].sort((a, b) => {
+    return (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size)
+      || Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  });
+}
+on("GET", "/api/templates", (c) => {
+  const pid = c.query.get("projectId") || c.header["x-project-id"];
+  const templates = c.query.get("order") === "manual" ? orderedDemoTemplates() : db().templates;
+  return pid ? templates.filter((t) => t.projectId === pid) : templates;
+});
 on("GET", "/api/templates/all", () => db().templates.map((t) => ({ ...t, projectName: find(db().projects, t.projectId)?.name })));
 on("GET", "/api/templates/:id", (c) => find(db().templates, c.params.id) ?? notFound());
 on("POST", "/api/templates", (c) => { const o = { id: genId("tpl"), surveyVars: [], limit: "", tags: "", skipTags: "", extraVars: {}, check: false, diff: false, verbosity: 0, createdAt: nowISO(), updatedAt: nowISO(), ...(c.body as object) } as never; db().templates.unshift(o); saveDB(); return o; });
+on("PUT", "/api/templates/order", (c) => {
+  const ids = c.body?.ids;
+  if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length) {
+    return { __status: 400, error: "provide at least two unique template IDs" };
+  }
+  if (ids.some((id) => !find(db().templates, id))) return notFound();
+  const selected = new Set(ids);
+  let index = 0;
+  db().templateOrder = orderedDemoTemplates().map(({ id }) => selected.has(id) ? ids[index++] : id);
+  saveDB();
+  return NO_CONTENT;
+});
 on("PUT", "/api/templates/:id", (c) => { const o = upd(db().templates, c.params.id, c.body); saveDB(); return o ?? notFound(); });
 on("DELETE", "/api/templates/:id", (c) => { del(db().templates, c.params.id); saveDB(); return NO_CONTENT; });
 on("POST", "/api/templates/:id/run", (c) => launchRun(c.params.id, c.body));

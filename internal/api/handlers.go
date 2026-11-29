@@ -310,7 +310,11 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if pid == "" {
 		pid = projectScope(r)
 	}
-	ts, err := s.store.ListTemplates(r.Context(), pid)
+	list := s.store.ListTemplates
+	if r.URL.Query().Get("order") == "manual" {
+		list = s.store.ListOrderedTemplates
+	}
+	ts, err := list(r.Context(), pid)
 	if err != nil {
 		s.handleStoreErr(w, err)
 		return
@@ -330,6 +334,42 @@ func (s *Server) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, ts)
+}
+
+func (s *Server) handleReorderTemplates(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeJSON(r, &input); err != nil || len(input.IDs) < 2 {
+		writeErr(w, http.StatusBadRequest, "provide at least two template IDs")
+		return
+	}
+	ctx := r.Context()
+	projects := make(map[string]string, len(input.IDs))
+	checked := make(map[string]bool)
+	for _, id := range input.IDs {
+		if _, exists := projects[id]; exists {
+			writeErr(w, http.StatusBadRequest, "template IDs must be unique")
+			return
+		}
+		template, err := s.store.GetTemplate(ctx, id)
+		if err != nil {
+			s.handleStoreErr(w, err)
+			return
+		}
+		if !checked[template.ProjectID] {
+			if !s.requireProjectCap(w, r, template.ProjectID, model.CapEdit) {
+				return
+			}
+			checked[template.ProjectID] = true
+		}
+		projects[id] = template.ProjectID
+	}
+	if err := s.store.ReorderTemplates(ctx, input.IDs, projects); err != nil {
+		s.handleStoreErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {

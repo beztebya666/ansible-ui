@@ -259,6 +259,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/templates", s.handleCreateTemplate)
 	mux.HandleFunc("GET /api/templates/{id}", s.handleGetTemplate)
 	mux.HandleFunc("PUT /api/templates/{id}", s.handleUpdateTemplate)
+	mux.HandleFunc("PUT /api/templates/order", s.handleReorderTemplates)
 	mux.HandleFunc("DELETE /api/templates/{id}", s.handleDeleteTemplate)
 	mux.HandleFunc("POST /api/templates/{id}/run", s.handleRunTemplate)
 
