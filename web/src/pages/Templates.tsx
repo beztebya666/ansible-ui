@@ -183,7 +183,7 @@ export function Templates() {
               return (
                 <div
                   key={template.id}
-                  className={`grid rounded-xl ${dropTargetId === template.id ? "ring-2 ring-accent" : ""}`}
+                  className={`grid min-w-0 grid-cols-1 rounded-xl ${dropTargetId === template.id ? "ring-2 ring-accent" : ""}`}
                   onDragOver={(event) => {
                     if (!draggingId || sort !== "manual") return;
                     if (draggingId === template.id) {
@@ -374,18 +374,20 @@ function TemplateCard({
             <Package size={11} /> {template.lastBuildVersion}
           </span>
         )}
-        <span className="chip font-mono">{template.playbook}</span>
-        {template.app === "ansible" && template.tags && <span className="chip">tags: {template.tags}</span>}
+        <span className="chip max-w-full font-mono [overflow-wrap:anywhere]">{template.playbook}</span>
+        {template.app === "ansible" && template.tags && (
+          <span className="chip max-w-full [overflow-wrap:anywhere]">tags: {template.tags}</span>
+        )}
         {template.app === "ansible" && template.check && <span className="chip text-warn">check</span>}
         {template.surveyVars?.length ? <span className="chip text-info">survey · {template.surveyVars.length}</span> : null}
       </div>
 
-      <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3">
         <div className="flex min-w-0 items-center gap-1">
           {reorderControls}
           <span className="truncate text-xs text-ink-faint">{projectName}</span>
         </div>
-        <button className="btn-primary px-3 py-1.5" onClick={run} disabled={busy}>
+        <button className="btn-primary shrink-0 px-3 py-1.5" onClick={run} disabled={busy}>
           {busy ? <Spinner /> : <Play size={14} />} {t("common.run")}
         </button>
       </div>
